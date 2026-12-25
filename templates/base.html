@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ "rtl" if lang == "ar" else "ltr" }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ title }} | SecureLog AI</title>
+  <style>{% include "style.css" %}</style>
+</head>
+<body>
+  <header class="top">
+    <nav class="wrap bar">
+      {% if site %}
+      <a class="name" href="/?lang={{ lang }}">SecureLog AI</a>
+      <a href="/?lang={{ lang }}"{% if page == "home" %} aria-current="page"{% endif %}>{{ t.nav_check }}</a>
+      <a href="/guide?lang={{ lang }}"{% if page == "guide" %} aria-current="page"{% endif %}>{{ t.nav_guide }}</a>
+      <a href="/tools?lang={{ lang }}"{% if page == "tools" %} aria-current="page"{% endif %}>{{ t.nav_tools }}</a>
+      <a class="lang" href="?lang={{ "en" if lang == "ar" else "ar" }}" lang="{{ "en" if lang == "ar" else "ar" }}">{{ "English" if lang == "ar" else "العربية" }}</a>
+      {% else %}
+      <span class="name">SecureLog AI</span>
+      {% endif %}
+    </nav>
+    {% block hero %}{% endblock %}
+  </header>
+  <main class="wrap{% if page in ("guide", "tools") %} narrow{% endif %}">
+    {% block main %}{% endblock %}
+    <footer class="muted">{{ t.local }}</footer>
+  </main>
+  {% block script %}{% endblock %}
+</body>
+</html>

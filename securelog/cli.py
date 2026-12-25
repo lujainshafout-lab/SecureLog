@@ -12,11 +12,12 @@ import pandas as pd
 
 from securelog import PROJECT_ROOT, __app_name__, __version__
 from securelog.evaluation import EvaluationReport, compare_detectors_on_test_split
-from securelog.features import extract_features
-from securelog.model import DEFAULT_MODEL_PATH, load_model, predict_anomalies
+from securelog.i18n import LANGUAGES
+from securelog.model import active_model_path, load_model
 from securelog.parser import parse_logs
+from securelog.pipeline import analyze_events
 from securelog.report import DEFAULT_REPORTS_DIR, DEFAULT_TEMPLATES_DIR, generate_report
-from securelog.rules import detect_alerts
+from securelog.web import DEFAULT_PORT, serve
 
 EXIT_OK = 0
 EXIT_FILE_NOT_FOUND = 2
@@ -58,9 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL_PATH,
+        default=active_model_path(),
         type=Path,
-        help="Path to trained Isolation Forest joblib model.",
+        help="Path to a trained model (default: your own trained model, or the original one).",
     )
     analyze_parser.add_argument(
         "--ground-truth",
@@ -73,6 +74,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_TEMPLATES_DIR,
         type=Path,
         help="Directory containing Jinja2 report templates.",
+    )
+    analyze_parser.add_argument(
+        "--lang",
+        default="en",
+        choices=LANGUAGES,
+        help="Report language (default: en).",
+    )
+
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Open the local web app to check files in the browser.",
+    )
+    serve_parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Local port to use.")
+    serve_parser.add_argument(
+        "--no-browser", action="store_true", help="Do not open the browser automatically."
     )
 
     return parser
@@ -137,15 +153,9 @@ def _run_analyze(args: argparse.Namespace) -> int:
         )
 
     valid_events = parse_result.valid_events
-    features_df = extract_features(valid_events)
-    alerts = detect_alerts(valid_events)
-
-    anomalies: pd.DataFrame | None = None
-    if model_path.is_file():
-        bundle = load_model(model_path)
-        scored_df = predict_anomalies(bundle, features_df)
-        anomalies = scored_df[scored_df["is_anomaly"]]
-    else:
+    result = analyze_events(valid_events, model_path)
+    alerts = result.alerts
+    if result.anomalies is None:
         print(
             f"[WARN] Trained model not found at '{model_path}'. "
             "Skipping Isolation Forest anomaly detection."
@@ -168,33 +178,19 @@ def _run_analyze(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(f"[WARN] Ground truth evaluation skipped: {exc}")
 
-    flagged_ids = {event_id for alert in alerts for event_id in alert.event_ids}
-    flagged_events = valid_events[valid_events["event_id"].isin(flagged_ids)]
-    suspicious_events = len(flagged_events)
-
-    # Show only anomalies the rules did not already explain.
-    unexplained_anomalies = anomalies
-    if anomalies is not None:
-        flagged_starts = pd.to_datetime(flagged_events["timestamp_utc"], utc=True).dt.floor("10min")
-        flagged_windows = set(zip(flagged_events["account"], flagged_starts))
-        keep = [
-            key not in flagged_windows
-            for key in zip(anomalies["account"], anomalies["window_start"])
-        ]
-        unexplained_anomalies = anomalies[keep]
-    normal_events = len(valid_events) - suspicious_events
-
     try:
         artifacts = generate_report(
             total_events=parse_result.total_rows,
-            normal_events=normal_events,
-            suspicious_events=suspicious_events,
+            normal_events=len(valid_events) - result.suspicious_events,
+            suspicious_events=result.suspicious_events,
             alerts=alerts,
             parsing_errors=parse_result.parsing_errors,
             evaluation_report=evaluation_report,
-            anomalies=unexplained_anomalies,
+            anomalies=result.unexplained_anomalies,
+            events=valid_events,
             template_dir=templates_dir,
             output_dir=out_dir,
+            lang=args.lang,
         )
     except (OSError, TemplateError, ValueError) as exc:
         print(f"[ERROR] Failed to generate report: {exc}")
@@ -206,12 +202,12 @@ def _run_analyze(args: argparse.Namespace) -> int:
     print(f"Total rows       : {parse_result.total_rows}")
     print(f"Valid rows       : {parse_result.valid_rows}")
     print(f"Invalid rows     : {parse_result.invalid_rows}")
-    print(f"Feature windows  : {len(features_df)}")
+    print(f"Feature windows  : {result.window_count}")
     print(f"Rule alerts      : {len(alerts)} {severity_counts}")
-    if anomalies is not None:
+    if result.anomalies is not None:
         print(
-            f"ML anomalies     : {len(anomalies)} of {len(features_df)} windows "
-            f"({len(unexplained_anomalies)} not covered by a rule)"
+            f"ML anomalies     : {len(result.anomalies)} of {result.window_count} windows "
+            f"({len(result.unexplained_anomalies)} not covered by a rule)"
         )
     if evaluation_report is not None:
         print(
@@ -230,6 +226,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "analyze":
         return _run_analyze(args)
+    if args.command == "serve":
+        return serve(port=args.port, open_browser=not args.no_browser)
 
     parser.print_help()
     return EXIT_OK

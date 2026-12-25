@@ -1,0 +1,20 @@
+{% macro login_map(activity, t, linked) %}
+<table class="map">
+  <caption hidden>{{ t.map_title }}</caption>
+  <thead><tr><th></th>{% for hour in range(24) %}<th scope="col">{% if hour % 6 == 0 %}{{ "%02d"|format(hour) }}{% endif %}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for day in activity.days %}
+    <tr><th scope="row">{{ day.label }}</th>
+      {%- for cell in day.cells -%}
+      {%- set label = t.map_cell.format(day=day.label, hour=cell.hour, n=cell.count) -%}
+      {%- if cell.alert is not none -%}
+      <td class="hit" title="{{ label }}, {{ t.map_alert }}">{% if linked %}<a href="#alert-{{ cell.alert }}" aria-label="{{ label }}, {{ t.map_alert }}"></a>{% endif %}</td>
+      {%- else -%}
+      <td class="l{{ cell.level }}" title="{{ label }}"></td>
+      {%- endif -%}
+      {%- endfor -%}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}

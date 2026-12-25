@@ -38,6 +38,17 @@ DOC_NETWORKS = (
 )
 
 HOME_COUNTRIES = ("SA", "AE", "US", "GB", "DE", "FR", "CA", "SG")
+# UTC offsets used to place normal logins in local working hours (January, no DST).
+HOME_UTC_OFFSETS = {
+    "SA": 3,
+    "AE": 4,
+    "US": -5,
+    "GB": 0,
+    "DE": 1,
+    "FR": 1,
+    "CA": -5,
+    "SG": 8,
+}
 DISTANT_COUNTRY_MAP = {
     "SA": "BR",
     "AE": "JP",
@@ -90,8 +101,9 @@ def _random_normal_timestamp(
     start_time: datetime,
     day_offset: int,
     work_start_hour: int,
+    utc_offset: int,
 ) -> datetime:
-    """Sample a realistic UTC login timestamp weighted toward working hours."""
+    """Sample a realistic UTC login timestamp weighted toward local working hours."""
     day_base = start_time + timedelta(days=day_offset)
     if rng.random() < 0.82:
         hour = (work_start_hour + rng.randint(0, 9)) % 24
@@ -99,6 +111,7 @@ def _random_normal_timestamp(
         hour = rng.randint(0, 23)
     minute = rng.randint(0, 59)
     second = rng.randint(0, 59)
+    hour = (hour - utc_offset) % 24
     return day_base + timedelta(hours=hour, minutes=minute, seconds=second)
 
 
@@ -136,7 +149,13 @@ def _generate_normal_events(
         for day_offset in range(num_days):
             daily_logins = rng.choices([0, 1, 2, 3], weights=[0.15, 0.45, 0.30, 0.10])[0]
             for _ in range(daily_logins):
-                ts = _random_normal_timestamp(rng, start_time, day_offset, profile.work_start_hour)
+                ts = _random_normal_timestamp(
+                    rng,
+                    start_time,
+                    day_offset,
+                    profile.work_start_hour,
+                    HOME_UTC_OFFSETS[profile.home_country],
+                )
                 outcome = "FAILED" if rng.random() < 0.06 else "SUCCESS"
                 records.append(
                     _make_record(
@@ -236,7 +255,7 @@ def _generate_impossible_travel(
     for idx, target in enumerate(targets):
         legit_ts = start_time + timedelta(
             days=rng.randint(1, max(1, num_days - 2)),
-            hours=rng.randint(8, 17),
+            hours=(rng.randint(8, 17) - HOME_UTC_OFFSETS[target.home_country]) % 24,
             minutes=rng.randint(0, 40),
         )
         records.append(

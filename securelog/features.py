@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from securelog.timezones import off_hours_mask
+
 FEATURE_COLUMNS = [
     "account",
     "window_start",
@@ -28,7 +30,8 @@ def extract_features(
     """Aggregate sorted authentication events into fixed-size time windows per account.
 
     Events are sorted chronologically by ``timestamp_utc`` before grouping into
-    ``window_minutes`` buckets (default 10 minutes).
+    ``window_minutes`` buckets (default 10 minutes). Normal hours are local to the
+    country each login came from.
     """
     if df.empty:
         return _empty_features_frame()
@@ -44,8 +47,9 @@ def extract_features(
     work["is_failure"] = normalized_outcome.isin({"FAILED", "FAILURE"})
     work["is_success"] = normalized_outcome == "SUCCESS"
 
-    hours = work["timestamp_utc"].dt.hour
-    work["is_off_hours"] = (hours < normal_start_hour) | (hours >= normal_end_hour)
+    work["is_off_hours"] = off_hours_mask(
+        work["timestamp_utc"], work["country"], normal_start_hour, normal_end_hour
+    )
     work["window_start"] = work["timestamp_utc"].dt.floor(f"{window_minutes}min")
 
     grouped = (

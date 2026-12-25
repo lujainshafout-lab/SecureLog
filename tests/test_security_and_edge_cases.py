@@ -106,7 +106,7 @@ def test_end_to_end_html_injection_prevention_from_csv_account(tmp_path: Path) -
         [
             "event_id,timestamp_utc,account,source_ip,country,outcome",
             f"EVT-001,2026-01-05T23:00:00Z,{xss_account},192.0.2.10,SA,FAILED",
-            f"EVT-002,2026-01-05T23:01:00Z,{img_account},192.0.2.11,US,FAILED",
+            f"EVT-002,2026-01-05T23:01:00Z,{img_account},192.0.2.11,GB,FAILED",
         ],
     )
 

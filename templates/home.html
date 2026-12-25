@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "map.html" import login_map %}
+{% set page = "home" %}
+{% block hero %}
+<div class="wrap hero">
+  <div>
+    <h1>{{ t.home_title }}</h1>
+    <p>{{ t.home_lead }}</p>
+    <div class="drop" id="drop" data-checking="{{ t.checking }}" data-too-big="{{ t.errors.too_big }}" data-offline="{{ t.errors.offline }}">
+      <input type="file" id="file" accept=".csv,text/csv"><label class="button" for="file">{{ t.choose }}</label>
+      <span>{{ t.drop }}</span>
+      <p id="status" role="status" class="{{ "error" if error }}">{{ error }}</p>
+    </div>
+    <p class="note">{{ t.privacy }}</p>
+  </div>
+  <section>
+    <h2>{{ t.example_h }}</h2>
+    {{ login_map(activity, t, false) }}
+    <p>{{ t.example_text.format(total=example_total, urgent=example_urgent) }}</p>
+    <p><a class="button" href="/result/example?lang={{ lang }}">{{ t.example_btn }}</a></p>
+  </section>
+</div>
+{% endblock %}
+{% block main %}
+<h2>{{ t.format_h }}</h2>
+<p>{{ t.format_text }}</p>
+<div class="scroll"><table class="data">
+  <thead><tr>{% for name in t.format_cols %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for column, meaning, example in t.format_rows %}
+    <tr><td><bdi>{{ column }}</bdi></td><td>{{ meaning }}</td><td><bdi>{{ example }}</bdi></td></tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+<p><a class="button" href="/sample.csv">{{ t.format_btn }}</a></p>
+{% endblock %}
+{% block script %}<script src="/app.js"></script>{% endblock %}

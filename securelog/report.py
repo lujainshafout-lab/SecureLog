@@ -18,6 +18,7 @@ import pandas as pd
 
 from securelog import PROJECT_ROOT
 from securelog.evaluation import EvaluationReport
+from securelog.i18n import TEXT, alert_text, headline, problem_text, rule_name
 from securelog.parser import ParsingError
 from securelog.rules import SecurityAlert
 
@@ -31,6 +32,7 @@ URGENT_SEVERITIES = ("CRITICAL", "HIGH")
 # Page size limits. The template always says when a list is shortened.
 MAX_URGENT_ALERTS = 200
 MAX_TABLE_ROWS = 100
+MAX_MAP_DAYS = 31
 
 
 @dataclass(frozen=True)
@@ -48,11 +50,8 @@ def _safe_csv_cell(value: str) -> str:
     return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
 
 
-def export_alerts_csv(alerts: Sequence[SecurityAlert], output_path: Path) -> Path:
-    """Write security alerts to a structured CSV file."""
-    path = Path(output_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
+def alerts_to_csv(alerts: Sequence[SecurityAlert]) -> str:
+    """Return security alerts as CSV text."""
     rows = [
         {
             "detection_time": str(alert.detection_time),
@@ -76,7 +75,14 @@ def export_alerts_csv(alerts: Sequence[SecurityAlert], output_path: Path) -> Pat
         "explanation",
         "recommended_action",
     ]
-    pd.DataFrame(rows, columns=columns).to_csv(path, index=False)
+    return pd.DataFrame(rows, columns=columns).to_csv(index=False, lineterminator="\n")
+
+
+def export_alerts_csv(alerts: Sequence[SecurityAlert], output_path: Path) -> Path:
+    """Write security alerts to a structured CSV file."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(alerts_to_csv(alerts), encoding="utf-8")
     return path
 
 
@@ -153,13 +159,39 @@ def _format_time(value: Any) -> str:
     return pd.Timestamp(value).strftime("%Y-%m-%d %H:%M")
 
 
-def _format_evidence(evidence: dict[str, Any]) -> str:
-    """Turn alert evidence into a short readable line."""
-    parts = []
-    for key, value in evidence.items():
-        text = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
-        parts.append(f"{key.replace('_', ' ')}: {text}")
-    return " · ".join(parts)
+def build_activity_map(
+    events: pd.DataFrame, urgent: Sequence[SecurityAlert]
+) -> dict[str, Any] | None:
+    """Count logins per day and hour, and mark hours that have an urgent alert.
+
+    Marked cells hold the alert's position in ``urgent`` so the page can link to it.
+    """
+    if events.empty:
+        return None
+    times = pd.to_datetime(events["timestamp_utc"], utc=True)
+    counts = times.dt.floor("h").value_counts()
+    first_day, last_day = times.min().floor("D"), times.max().floor("D")
+    total_days = (last_day - first_day).days + 1
+    first_day = max(first_day, last_day - pd.Timedelta(days=MAX_MAP_DAYS - 1))
+
+    alert_at: dict[pd.Timestamp, int] = {}
+    for position, alert in enumerate(urgent):
+        alert_at.setdefault(pd.Timestamp(alert.detection_time).floor("h"), position)
+
+    # Scale to a typical busy hour so one attack burst does not wash out the rest.
+    busy = max(1, int(counts.quantile(0.9)))
+    days = []
+    for day in pd.date_range(first_day, last_day, freq="D"):
+        cells = []
+        for hour in range(24):
+            moment = day + pd.Timedelta(hours=hour)
+            count = int(counts.get(moment, 0))
+            level = 0 if count == 0 else min(4, 1 + count * 4 // (busy + 1))
+            cells.append(
+                {"hour": hour, "count": count, "level": level, "alert": alert_at.get(moment)}
+            )
+        days.append({"label": day.strftime("%m-%d"), "cells": cells})
+    return {"days": days, "shortened": total_days > len(days)}
 
 
 def _group_minor_alerts(alerts: Sequence[SecurityAlert]) -> list[dict[str, Any]]:
@@ -198,7 +230,27 @@ def _group_anomalies(anomalies: pd.DataFrame) -> list[dict[str, Any]]:
     return rows
 
 
-def generate_report(
+def template_environment(template_dir: Path = DEFAULT_TEMPLATES_DIR) -> Environment:
+    """Return the Jinja2 environment with HTML autoescaping always on."""
+    return Environment(
+        loader=FileSystemLoader(str(template_dir)),
+        autoescape=select_autoescape(enabled_extensions=("html", "xml"), default_for_string=True),
+    )
+
+
+def split_by_urgency(
+    alerts: Sequence[SecurityAlert],
+) -> tuple[list[SecurityAlert], list[SecurityAlert]]:
+    """Return (urgent alerts, most severe first; all other alerts), each in time order."""
+    ordered = sorted(alerts, key=lambda a: (pd.Timestamp(a.detection_time), a.account, a.rule_name))
+    urgent = sorted(
+        (a for a in ordered if a.severity in URGENT_SEVERITIES),
+        key=lambda a: -SEVERITY_RANK[a.severity],
+    )
+    return urgent, [a for a in ordered if a.severity not in URGENT_SEVERITIES]
+
+
+def render_report(
     total_events: int,
     normal_events: int,
     suspicious_events: int,
@@ -206,79 +258,55 @@ def generate_report(
     parsing_errors: Sequence[ParsingError] = (),
     evaluation_report: EvaluationReport | None = None,
     anomalies: pd.DataFrame | None = None,
+    events: pd.DataFrame | None = None,
     template_dir: Path = DEFAULT_TEMPLATES_DIR,
-    output_dir: Path = DEFAULT_REPORTS_DIR,
-    report_filename: str = "security_report.html",
-    alerts_csv_filename: str = "security_alerts.csv",
-) -> ReportArtifacts:
-    """Render an autoescaped HTML security report, Matplotlib charts, and alerts CSV.
+    lang: str = "en",
+    csv_link: str | None = None,
+    log_link: str | None = None,
+    truth_rows: Sequence[dict[str, Any]] = (),
+    false_alarms: int = 0,
+    site: bool = False,
+) -> str:
+    """Render the HTML report.
 
     ``anomalies`` holds the model's flagged windows; ``None`` means the model did not run.
+    ``truth_rows`` compares a practice log with the attacks planted in it.
+    ``site`` adds the navigation of the local web app.
     """
-    out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    tmpl_dir = Path(template_dir)
-
-    sorted_alerts = sorted(alerts, key=lambda a: (pd.Timestamp(a.detection_time), a.account, a.rule_name))
-    alerts_csv_path = export_alerts_csv(sorted_alerts, out_dir / alerts_csv_filename)
-
-    severity_counter = Counter(alert.severity for alert in sorted_alerts)
-    severity_counts = {sev: int(severity_counter.get(sev, 0)) for sev in SEVERITY_ORDER}
-
-    severity_chart_path = _plot_severity_distribution(
-        severity_counts, out_dir / "severity_distribution.png"
-    )
-    timeline_chart_path = _plot_alerts_timeline(
-        sorted_alerts, out_dir / "alerts_timeline.png"
-    )
-
-    urgent = sorted(
-        (a for a in sorted_alerts if a.severity in URGENT_SEVERITIES),
-        key=lambda a: -SEVERITY_RANK[a.severity],
-    )
-    minor = [a for a in sorted_alerts if a.severity not in URGENT_SEVERITIES]
+    urgent, minor = split_by_urgency(alerts)
     urgent_rows = [
         {
+            **alert_text(alert, lang),
             "detection_time": _format_time(alert.detection_time),
-            "account": alert.account,
-            "rule_name": alert.rule_name,
             "severity": alert.severity,
-            "status": alert.status,
-            "evidence_text": _format_evidence(alert.evidence),
-            "explanation": alert.explanation,
-            "recommended_action": alert.recommended_action,
         }
         for alert in urgent[:MAX_URGENT_ALERTS]
     ]
     minor_rows = _group_minor_alerts(minor)
+    for row in minor_rows:
+        row["rule_name"] = rule_name(row["rule_name"], lang)
     anomaly_rows = _group_anomalies(anomalies) if anomalies is not None else []
-    skipped_lines = len({err.line_number for err in parsing_errors})
 
-    evaluation_rows = (
-        evaluation_report.comparison_table.to_dict(orient="records")
-        if evaluation_report is not None
-        else []
-    )
-
-    env = Environment(
-        loader=FileSystemLoader(str(tmpl_dir)),
-        autoescape=select_autoescape(enabled_extensions=("html", "xml"), default_for_string=True),
-    )
-    template = env.get_template("report.html")
-
-    html_content = template.render(
-        generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+    return template_environment(template_dir).get_template("report.html").render(
+        t=TEXT[lang],
+        lang=lang,
+        site=site,
+        title=TEXT[lang]["report_title"],
+        headline=headline(len(urgent), lang),
+        generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
         stats={
             "total_events": total_events,
             "normal_events": normal_events,
             "suspicious_events": suspicious_events,
-            "skipped_lines": skipped_lines,
+            "skipped_lines": len({err.line_number for err in parsing_errors}),
         },
-        charts={
-            "severity_chart": severity_chart_path.name if severity_chart_path else None,
-            "timeline_chart": timeline_chart_path.name if timeline_chart_path else None,
-        },
-        alerts_csv=alerts_csv_path.name,
+        activity=(
+            build_activity_map(events, urgent[:MAX_URGENT_ALERTS]) if events is not None else None
+        ),
+        csv_link=csv_link,
+        log_link=log_link,
+        truth_rows=truth_rows,
+        false_alarms=false_alarms,
         urgent_total=len(urgent),
         urgent_alerts=urgent_rows,
         minor_total=len(minor),
@@ -289,13 +317,67 @@ def generate_report(
         anomaly_groups_total=len(anomaly_rows),
         anomaly_groups=anomaly_rows[:MAX_TABLE_ROWS],
         parsing_errors_total=len(parsing_errors),
-        parsing_errors=parsing_errors[:MAX_TABLE_ROWS],
-        evaluation_rows=evaluation_rows,
+        parsing_errors=[
+            {
+                "line_number": err.line_number,
+                "field": err.field,
+                "value": err.value,
+                "message": problem_text(err, lang),
+            }
+            for err in parsing_errors[:MAX_TABLE_ROWS]
+        ],
+        evaluation_rows=(
+            evaluation_report.comparison_table.to_dict(orient="records")
+            if evaluation_report is not None
+            else []
+        ),
     )
 
-    html_path = out_dir / report_filename
-    html_path.write_text(html_content, encoding="utf-8")
 
+def generate_report(
+    total_events: int,
+    normal_events: int,
+    suspicious_events: int,
+    alerts: Sequence[SecurityAlert],
+    parsing_errors: Sequence[ParsingError] = (),
+    evaluation_report: EvaluationReport | None = None,
+    anomalies: pd.DataFrame | None = None,
+    events: pd.DataFrame | None = None,
+    template_dir: Path = DEFAULT_TEMPLATES_DIR,
+    output_dir: Path = DEFAULT_REPORTS_DIR,
+    report_filename: str = "security_report.html",
+    alerts_csv_filename: str = "security_alerts.csv",
+    lang: str = "en",
+) -> ReportArtifacts:
+    """Write the HTML report, PNG charts, and alerts CSV to ``output_dir``."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ordered = sorted(alerts, key=lambda a: (pd.Timestamp(a.detection_time), a.account, a.rule_name))
+    alerts_csv_path = export_alerts_csv(ordered, out_dir / alerts_csv_filename)
+    counts = Counter(alert.severity for alert in ordered)
+    severity_chart_path = _plot_severity_distribution(
+        {sev: counts.get(sev, 0) for sev in SEVERITY_ORDER}, out_dir / "severity_distribution.png"
+    )
+    timeline_chart_path = _plot_alerts_timeline(ordered, out_dir / "alerts_timeline.png")
+
+    html_path = out_dir / report_filename
+    html_path.write_text(
+        render_report(
+            total_events=total_events,
+            normal_events=normal_events,
+            suspicious_events=suspicious_events,
+            alerts=alerts,
+            parsing_errors=parsing_errors,
+            evaluation_report=evaluation_report,
+            anomalies=anomalies,
+            events=events,
+            template_dir=template_dir,
+            lang=lang,
+            csv_link=alerts_csv_path.name,
+        ),
+        encoding="utf-8",
+    )
     return ReportArtifacts(
         html_path=html_path,
         alerts_csv_path=alerts_csv_path,

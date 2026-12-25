@@ -131,7 +131,7 @@ def compare_detectors_on_test_split(
         raise ValueError("Test split (days 11-14) is empty.")
 
     if bundle is None:
-        bundle, _, _ = train_model(features_df)
+        bundle, _, _ = train_model(features_df, output_path=None)
 
     test_features = splits.test.copy().reset_index(drop=True)
     window_gt = build_window_ground_truth(

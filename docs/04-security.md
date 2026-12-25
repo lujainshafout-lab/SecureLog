@@ -8,8 +8,14 @@
 3. **Duplicate `event_id` & Strict Field Validation:**
    - Duplicate `event_id` values are flagged with their line number and excluded from valid events.
    - `outcome` accepts only exact `SUCCESS` or `FAILED`; `source_ip` is validated with `ipaddress.ip_address`.
-4. **No Secrets, No PII, No External Network Calls:**
+4. **Spreadsheet Formula Injection:**
+   - Account names starting with `=`, `+`, `-`, or `@` are prefixed with `'` in `security_alerts.csv`.
+5. **Local Web App:**
+   - Listens on `127.0.0.1` only and rejects other `Host` and `Origin` values, so outside websites cannot read results or send files.
+   - Uploads are limited to 50 MB, written to a temporary folder, and deleted after the check. The last five results stay in memory until the app closes.
+   - There is no login: anyone using this computer while the app runs can open it.
+6. **No Secrets, No PII, No External Network Calls:**
    - Synthetic accounts use `user_001`–`user_050` and RFC 5737 documentation IPs.
    - Reports and models run 100% locally without transmitting logs externally.
-5. **Non-Destructive Processing:**
+7. **Non-Destructive Processing:**
    - Input CSV files are opened read-only and never modified.

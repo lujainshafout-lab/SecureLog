@@ -2,6 +2,31 @@
 
 All notable changes to **SecureLog AI** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Local web app (`python -m securelog serve` or `start.bat`) with file upload, a built-in example, and a plain-language guide.
+- Tools page: create and check a random practice log, train the model on your own log, and run all tests from the browser.
+- Arabic and English pages, and `--lang` for the command line.
+- Hour-by-hour login map that links to each urgent alert.
+- Password Spraying rule (5+ accounts failing from one source IP within 10 minutes).
+- Impossible Travel rule (successful logins from two countries within 60 minutes), replacing Multiple Countries. Failed logins no longer count as travel.
+- Model anomalies not covered by a rule are now shown in the HTML report.
+
+### Changed
+- New report design. The PNG charts are still written but no longer shown on the page.
+- Report page puts CRITICAL and HIGH alerts first and folds everything else.
+- Burst rules use a sliding 10-minute window; one continuous attack gives one alert per rule.
+- `detection_time` for burst rules is when the threshold was reached, not the window start.
+- Working hours are judged in the local time of the login country, and the generator creates logins in local time. Models trained before this change must be retrained.
+
+### Fixed
+- Measuring accuracy no longer overwrites the saved model.
+- Urgent alerts after the first 100 were missing from the HTML report.
+- The generator wrote `success`/`failure`, which the parser rejected.
+- CSV files saved by Excel as UTF-8 were rejected.
+- Account names could run as formulas when the alerts CSV was opened in a spreadsheet.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

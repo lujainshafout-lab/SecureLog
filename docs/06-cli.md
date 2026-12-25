@@ -5,7 +5,13 @@
 python -m securelog analyze --input <INPUT_CSV> [--out <OUTPUT_DIR>] [--model <MODEL_PATH>] [--ground-truth <GT_CSV>] [--templates <TEMPLATES_DIR>]
 ```
 
-## Options
+```bash
+python -m securelog serve [--port 8765] [--no-browser]
+```
+`serve` opens the local web app. If the port is busy, it uses the next free one.
+
+## Options (`analyze`)
+- `--lang` (default: `en`): Report language, `en` or `ar`.
 - `--input` (required): Path to the input authentication CSV file.
 - `--out` (default: `reports/`): Directory for `security_report.html`, `security_alerts.csv`, and PNG charts.
 - `--model` (default: `models/isolation_forest.joblib`): Path to the trained Isolation Forest bundle. If missing, CLI warns and continues with Rule-Based Detection.

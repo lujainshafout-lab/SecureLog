@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set page = "tools" %}
+{% block hero %}
+<div class="wrap narrow hero single">
+  <h1>{{ t.tools_title }}</h1>
+  <p>{{ t.tools_lead }}</p>
+</div>
+{% endblock %}
+{% block main %}
+<section>
+  <h2>{{ t.practice_h }}</h2>
+  <p>{{ t.practice_text }}</p>
+  <form class="numbers" id="practice" data-busy="{{ t.practice_busy }}">
+    <label>{{ t.practice_days }} <input type="number" name="days" min="{{ days[0] }}" max="{{ days[1] }}" value="14" required></label>
+    <label>{{ t.practice_accounts }} <input type="number" name="accounts" min="{{ accounts[0] }}" max="{{ accounts[1] }}" value="50" required></label>
+    <button class="button main">{{ t.practice_btn }}</button>
+  </form>
+  <p class="message" id="practice-message" role="status"></p>
+</section>
+
+<section>
+  <h2>{{ t.train_h }}</h2>
+  <p>{{ t.train_text }}</p>
+  <p class="message" id="model-state">{{ t.train_custom if custom_model else t.train_original if model_exists else t.train_none }}</p>
+  <div class="tool-actions" id="train" data-busy="{{ t.train_busy }}" data-too-big="{{ t.errors.too_big }}">
+    <span class="pick"><input type="file" id="train-file" accept=".csv,text/csv"><label class="button main" for="train-file">{{ t.train_btn }}</label></span>
+    {% if custom_model %}<button class="button" type="button" id="train-reset">{{ t.train_reset }}</button>{% endif %}
+  </div>
+  <p class="message" id="train-message" role="status"></p>
+</section>
+
+<section>
+  <h2>{{ t.test_h }}</h2>
+  <p>{{ t.test_text }}</p>
+  <div class="tool-actions"><button class="button main" type="button" id="test-run" data-busy="{{ t.test_busy }}" data-ok="{{ t.test_ok }}" data-bad="{{ t.test_bad }}" data-waiting="{{ t.test_states.waiting }}" data-passed="{{ t.test_states.passed }}" data-failed="{{ t.test_states.failed }}">{{ t.test_btn }}</button></div>
+  <p class="message" id="test-message" role="status"></p>
+  <table class="data" id="tests"></table>
+</section>
+<p id="offline" hidden>{{ t.errors.offline }}</p>
+{% endblock %}
+{% block script %}<script src="/tools.js"></script>{% endblock %}

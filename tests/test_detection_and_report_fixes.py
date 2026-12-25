@@ -11,6 +11,7 @@ from securelog.generator import generate_datasets, generate_logs
 from securelog.parser import parse_logs
 from securelog.report import export_alerts_csv, generate_report
 from securelog.rules import SecurityAlert, detect_alerts
+from securelog.timezones import off_hours_mask
 
 
 def _events(rows: list[tuple[str, str, str, str]]) -> pd.DataFrame:
@@ -85,11 +86,10 @@ def test_password_spraying_threshold(accounts: int, expected: int) -> None:
 
 
 def test_generated_attacks_are_detected() -> None:
-    """Every generated spraying, brute-force, and takeover event is covered by an alert."""
+    """Every generated attack event is covered by an alert more serious than LOW."""
     events, truth = generate_datasets(seed=42)
-    flagged = {i for a in detect_alerts(events) for i in a.event_ids}
-    covered = {"password_spraying", "brute_force", "success_after_failures"}
-    attacks = truth[truth["scenario"].isin(covered)]
+    flagged = {i for a in detect_alerts(events) if a.severity != "LOW" for i in a.event_ids}
+    attacks = truth[truth["is_attack"]]
     assert set(attacks["event_id"]) <= flagged
 
 
@@ -122,8 +122,8 @@ def test_shortened_urgent_list_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(report_module, "MAX_URGENT_ALERTS", 1)
-    html = _html(tmp_path, alerts=[_alert("first", "HIGH"), _alert("worst", "CRITICAL", 5)])
-    assert "worst" in html and "first" not in html.split("<main")[1].split("Act on")[1]
+    html = _html(tmp_path, alerts=[_alert("milder_case", "HIGH"), _alert("worst", "CRITICAL", 5)])
+    assert "worst" in html and "milder_case" not in html
     assert "Showing 1 of 2" in html
 
 
@@ -151,3 +151,58 @@ def test_cli_full_run_reports_urgent_alerts(
     html = (tmp_path / "security_report.html").read_text(encoding="utf-8")
     assert "Password Spraying" in html
     capsys.readouterr()
+
+
+def _travel_events(second_time: str, second_outcome: str) -> pd.DataFrame:
+    events = _events(
+        [
+            ("10:00:00", "bob", "192.0.2.1", "SUCCESS"),
+            (second_time, "bob", "203.0.113.9", second_outcome),
+        ]
+    )
+    events.loc[1, "country"] = "GB"
+    return events
+
+
+@pytest.mark.parametrize(
+    ("second_time", "second_outcome", "expected"),
+    [
+        ("10:14:00", "SUCCESS", ["Impossible Travel"]),
+        ("10:59:59", "SUCCESS", ["Impossible Travel"]),
+        ("11:00:00", "SUCCESS", []),
+        ("10:05:00", "FAILED", []),
+    ],
+)
+def test_impossible_travel(second_time: str, second_outcome: str, expected: list[str]) -> None:
+    """Only successful logins from two countries within an hour count as travel."""
+    alerts = detect_alerts(_travel_events(second_time, second_outcome))
+    assert [a.rule_name for a in alerts] == expected
+    if expected:
+        assert alerts[0].evidence["countries"] == ["SA", "GB"]
+
+
+def test_spraying_does_not_raise_travel_alerts() -> None:
+    events, truth = generate_datasets(seed=42)
+    travel = {a.account for a in detect_alerts(events) if a.rule_name == "Impossible Travel"}
+    joined = events.merge(truth, on="event_id")
+    real = joined[(joined["is_attack"]) & (joined["outcome"] == "SUCCESS")]
+    assert travel <= set(real["account"])
+
+
+@pytest.mark.parametrize(
+    ("time_utc", "country", "expected"),
+    [
+        ("2026-01-05T03:30:00Z", "SG", False),  # 11:30 in Singapore
+        ("2026-01-05T15:00:00Z", "SG", True),  # 23:00 in Singapore
+        ("2026-01-05T23:00:00Z", "US", False),  # 15:00 in Los Angeles
+        ("2026-01-05T08:00:00Z", "US", True),  # Night in every US zone
+        ("2026-01-05T06:30:00Z", "GB", True),  # Winter: 06:30
+        ("2026-07-05T06:30:00Z", "GB", False),  # Summer time: 07:30
+        ("2026-01-05T01:15:00Z", "NP", False),  # Exactly 07:00 at UTC+5:45
+        ("2026-01-05T01:14:00Z", "NP", True),
+        ("2026-01-05T06:30:00Z", "ZZ", True),  # Unknown country uses UTC
+    ],
+)
+def test_off_hours_use_local_time(time_utc: str, country: str, expected: bool) -> None:
+    times = pd.Series(pd.to_datetime([time_utc], utc=True))
+    assert bool(off_hours_mask(times, pd.Series([country])).iloc[0]) is expected

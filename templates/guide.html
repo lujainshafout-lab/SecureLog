@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% set page = "guide" %}
+{% block hero %}
+<div class="wrap narrow hero single">
+  <h1>{{ t.guide_title }}</h1>
+  <p>{{ t.guide_lead }}</p>
+</div>
+{% endblock %}
+{% block main %}
+<h2>{{ t.minute_h }}</h2>
+<div class="say">{% for line in t.minute %}<p>{{ line }}</p>{% endfor %}</div>
+
+<h2>{{ t.steps_h }}</h2>
+<ol class="steps">{% for name, text in t.steps %}<li><strong>{{ name }}</strong><br>{{ text }}</li>{% endfor %}</ol>
+
+<h2>{{ t.attacks_h }}</h2>
+<dl class="attacks">
+  {% for rule, severity, text, like in attacks %}
+  <div>
+    <dt><span class="sev sev-{{ severity }}">{{ t.severity[severity] }}</span> {{ rule }}</dt>
+    <dd>{{ text }}</dd>
+    <dd class="like">{{ like }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+
+<h2>{{ t.model_guide_h }}</h2>
+<p>{{ t.model_guide }}</p>
+
+<h2>{{ t.limits_h }}</h2>
+<ul class="plain">{% for line in t.limits %}<li>{{ line }}</li>{% endfor %}</ul>
+{% endblock %}

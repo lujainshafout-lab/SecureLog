@@ -23,18 +23,24 @@ pip install -e .
 ```bash
 python -m securelog.generator
 ```
-To normalize `outcome` values to `SUCCESS`/`FAILED` for `events.csv`:
-```bash
-python -c "import pandas as pd; df = pd.read_csv('data/raw/auth_logs.csv'); df['outcome'] = df['outcome'].map({'success':'SUCCESS','failure':'FAILED'}); df.to_csv('data/raw/events.csv', index=False)"
-```
+This writes `data/raw/auth_logs.csv`, ready to analyze.
 
 ## Step 3: Train Isolation Forest Model
 ```bash
-python -c "import pandas as pd; from securelog.features import extract_features; from securelog.model import train_model; train_model(extract_features(pd.read_csv('data/raw/events.csv')))"
+python -c "import pandas as pd; from securelog.features import extract_features; from securelog.model import train_model; train_model(extract_features(pd.read_csv('data/raw/auth_logs.csv')))"
 ```
 
-## Step 4: Run Analysis & Open Report
+## Step 4: Check a File in the Browser
+Double-click `start.bat` (Windows), or run:
 ```bash
-python -m securelog analyze --input data/raw/events.csv --out reports/
+python -m securelog serve
+```
+Choose your CSV file, or open the example result. Keep the window open while you use the app.
+
+The **Tools** page creates practice logs, trains the model on your own log, and runs the tests without any commands.
+
+## Command-Line Alternative
+```bash
+python -m securelog analyze --input data/raw/auth_logs.csv --out reports/
 ```
 Open `reports/security_report.html` in any web browser and inspect `reports/security_alerts.csv` for exported alerts.

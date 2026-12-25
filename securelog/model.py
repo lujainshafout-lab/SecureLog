@@ -14,6 +14,7 @@ from sklearn.ensemble import IsolationForest
 from securelog import PROJECT_ROOT
 
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "isolation_forest.joblib"
+CUSTOM_MODEL_PATH = PROJECT_ROOT / "models" / "custom.joblib"
 
 MODEL_FEATURE_COLUMNS = (
     "failures_count",
@@ -44,6 +45,11 @@ class AnomalyModelBundle:
     threshold: float
     random_state: int
     contamination: float
+
+
+def active_model_path() -> Path:
+    """Return the model trained on the user's own log when there is one."""
+    return CUSTOM_MODEL_PATH if CUSTOM_MODEL_PATH.is_file() else DEFAULT_MODEL_PATH
 
 
 def _prepare_feature_matrix(
@@ -97,12 +103,15 @@ def select_threshold(validation_scores: np.ndarray, quantile: float = 0.05) -> f
 
 def train_model(
     features_df: pd.DataFrame,
-    output_path: Path = DEFAULT_MODEL_PATH,
+    output_path: Path | None = DEFAULT_MODEL_PATH,
     random_state: int = 42,
     contamination: float = 0.05,
     threshold_quantile: float = 0.05,
 ) -> tuple[AnomalyModelBundle, TemporalSplits, dict[str, Any]]:
-    """Train IsolationForest on days 1-7, tune threshold on days 8-10, and save with joblib."""
+    """Train IsolationForest on days 1-7, tune threshold on days 8-10, and save with joblib.
+
+    Pass ``output_path=None`` to train without saving.
+    """
     splits = split_by_days(features_df)
     if splits.train.empty:
         raise ValueError("Training split (days 1-7) is empty.")
@@ -130,7 +139,7 @@ def train_model(
         contamination=contamination,
     )
 
-    saved_path = save_model(bundle, output_path)
+    saved_path = save_model(bundle, output_path) if output_path is not None else None
     summary = {
         "model_path": saved_path,
         "train_rows": len(splits.train),

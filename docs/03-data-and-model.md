@@ -15,31 +15,34 @@
 ## 2. Log Parsing & 10-Minute Feature Engineering
 - `parser.py` validates every row and isolates corrupted rows without stopping valid ingestion.
 - `features.py` sorts events chronologically by `timestamp_utc` and aggregates per `(account, 10-minute window)`:
-  - `failures_count`, `successes_count`, `distinct_source_ips`, `distinct_countries`, `off_hours_activity` (outside `07:00–19:00` UTC).
+  - `failures_count`, `successes_count`, `distinct_source_ips`, `distinct_countries`, `off_hours_activity` (outside `07:00–19:00` local time in the login country).
 
 ## 3. Detection Rules (`securelog/rules.py`)
 | Rule Name | Default Threshold | Severity | Status |
 | --- | --- | --- | --- |
 | Brute Force | `failures_count >= 10` | `HIGH` | `Confirmed Threat` |
 | Successful Login After Failures | `failures_count >= 5` & `successes_count >= 1` | `CRITICAL` | `Confirmed Threat` |
+| Password Spraying | 5+ accounts failing from one source IP | `HIGH` | `Needs Review` |
 | Multiple Source IPs | `distinct_source_ips >= 3` | `MEDIUM` | `Needs Review` |
-| Multiple Countries | `distinct_countries >= 2` | `HIGH` | `Needs Review` |
+| Impossible Travel | Successful logins from 2+ countries within 60 minutes | `HIGH` | `Needs Review` |
 | Unusual Login Hours | `off_hours_activity >= 1` | `LOW` | `Needs Review` |
+
+`detect_alerts` applies every rule except Unusual Login Hours over a sliding window (60 minutes for Impossible Travel, 10 for the rest), so a burst cannot hide on a window boundary. Successful Login After Failures requires the success to come after the failures.
 
 ## 4. Isolation Forest & Chronological Split (`securelog/model.py`)
 - **No Random Split / No Label Leakage:** `scenario` and `is_attack` are strictly excluded.
 - **Days 1–7 (Train):** `484` windows used to fit `IsolationForest(n_estimators=200, contamination=0.05, random_state=42)`.
-- **Days 8–10 (Validation):** `211` windows used to select the 5th-percentile `score_samples` threshold (`-0.606925`). Lower `score_samples` values indicate stronger anomalies.
-- **Days 11–14 (Test):** `324` windows (`42` attack windows, `282` normal windows).
+- **Days 8–10 (Validation):** `211` windows used to select the 5th-percentile `score_samples` threshold (`-0.618430`). Lower `score_samples` values indicate stronger anomalies.
+- **Days 11–14 (Test):** `325` windows (`42` attack windows, `283` normal windows).
 
 ## 5. Actual Evaluation Results (Days 11–14)
 | Detector | TP | FP | TN | FN | Precision | Recall | F1-Score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rule-Based Detection | 3 | 28 | 254 | 39 | 0.0968 | 0.0714 | 0.0822 |
-| Isolation Forest | 40 | 14 | 268 | 2 | 0.7407 | 0.9524 | 0.8333 |
+| Rule-Based Detection | 42 | 22 | 261 | 0 | 0.6562 | 1.0000 | 0.7925 |
+| Isolation Forest | 42 | 14 | 269 | 0 | 0.7500 | 1.0000 | 0.8571 |
 
 - **Per-Scenario Recall on Test Windows:**
   - `brute_force`: `0` windows in Days 11–14 (`NaN`).
-  - `password_spraying` (`40` windows): Rules `0.0250` (`1/40`), Isolation Forest `0.9750` (`39/40`).
-  - `impossible_travel` (`1` window): Rules `1.0000` (`1/1`), Isolation Forest `0.0000` (`0/1`).
+  - `password_spraying` (`40` windows): Rules `1.0000` (`40/40`), Isolation Forest `1.0000` (`40/40`).
+  - `impossible_travel` (`1` window): Rules `1.0000` (`1/1`), Isolation Forest `1.0000` (`1/1`).
   - `success_after_failures` (`1` window): Rules `1.0000` (`1/1`), Isolation Forest `1.0000` (`1/1`).

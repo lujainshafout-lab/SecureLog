@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from securelog.features import extract_features
+from securelog.timezones import off_hours_mask
 
 WINDOW_MINUTES = 10
 
@@ -21,7 +22,7 @@ class RuleConfig:
     brute_force_failures: int = 10
     success_after_failures: int = 5
     multiple_source_ips: int = 3
-    multiple_countries: int = 2
+    travel_window_minutes: int = 60
     off_hours_events: int = 1
     password_spraying_accounts: int = 5
 
@@ -49,7 +50,6 @@ def _evaluate_window_row(row: Any, cfg: RuleConfig) -> list[SecurityAlert]:
     failures = int(row.failures_count)
     successes = int(row.successes_count)
     distinct_ips = int(row.distinct_source_ips)
-    distinct_countries = int(row.distinct_countries)
     off_hours = int(row.off_hours_activity)
 
     if failures >= cfg.brute_force_failures:
@@ -123,29 +123,6 @@ def _evaluate_window_row(row: Any, cfg: RuleConfig) -> list[SecurityAlert]:
             )
         )
 
-    if distinct_countries >= cfg.multiple_countries:
-        alerts.append(
-            SecurityAlert(
-                account=account,
-                detection_time=detection_time,
-                rule_name="Multiple Countries",
-                severity="HIGH",
-                status="Needs Review",
-                evidence={
-                    "distinct_countries": distinct_countries,
-                    "threshold": cfg.multiple_countries,
-                },
-                explanation=(
-                    f"Account '{account}' showed login activity from {distinct_countries} "
-                    f"different countries within a 10-minute window."
-                ),
-                recommended_action=(
-                    "Verify travel or corporate VPN usage with the user; if unconfirmed, "
-                    "suspend sessions and reset credentials."
-                ),
-            )
-        )
-
     if off_hours >= cfg.off_hours_events:
         alerts.append(
             SecurityAlert(
@@ -159,8 +136,8 @@ def _evaluate_window_row(row: Any, cfg: RuleConfig) -> list[SecurityAlert]:
                     "threshold": cfg.off_hours_events,
                 },
                 explanation=(
-                    f"Account '{account}' had {off_hours} login event(s) outside normal "
-                    f"operating hours, requiring human verification before treating as an attack."
+                    f"Account '{account}' had {off_hours} login event(s) outside local "
+                    f"working hours, requiring human verification before treating as an attack."
                 ),
                 recommended_action=(
                     "Check whether the user was working overtime or across time zones; "
@@ -231,10 +208,8 @@ def _detect_account_incidents(
         "Brute Force": [],
         "Successful Login After Failures": [],
         "Multiple Source IPs": [],
-        "Multiple Countries": [],
     }
     ips: Counter = Counter()
-    countries: Counter = Counter()
     failures = successes = first = 0
 
     for last, event in enumerate(events):
@@ -242,14 +217,12 @@ def _detect_account_incidents(
         failures += failed
         successes += not failed
         ips[event.source_ip] += 1
-        countries[event.country] += 1
         while event.timestamp_utc - events[first].timestamp_utc >= window:
             old = events[first]
             old_failed = old.outcome == "FAILED"
             failures -= old_failed
             successes -= not old_failed
             _drop_from_counter(ips, old.source_ip)
-            _drop_from_counter(countries, old.country)
             first += 1
 
         scores = {
@@ -259,7 +232,6 @@ def _detect_account_incidents(
                 failures if not failed and failures >= cfg.success_after_failures else 0
             ),
             "Multiple Source IPs": len(ips) if len(ips) >= cfg.multiple_source_ips else 0,
-            "Multiple Countries": len(countries) if len(countries) >= cfg.multiple_countries else 0,
         }
         if not any(scores.values()):
             continue
@@ -269,7 +241,6 @@ def _detect_account_incidents(
             failures_count=failures,
             successes_count=successes,
             distinct_source_ips=len(ips),
-            distinct_countries=len(countries),
             off_hours_activity=0,
         )
         for rule, score in scores.items():
@@ -296,6 +267,57 @@ def _detect_account_incidents(
                     event_ids=tuple(str(e.event_id) for e in involved),
                 )
             )
+    return alerts
+
+
+def _detect_impossible_travel(
+    successes: list[Any], cfg: RuleConfig
+) -> list[SecurityAlert]:
+    """Find successful logins to one account from different countries too close together.
+
+    Failed logins are ignored: an attacker guessing from abroad is not travel.
+    """
+    window = pd.Timedelta(minutes=cfg.travel_window_minutes)
+    incidents: list[_Incident] = []
+    countries: Counter = Counter()
+    first = 0
+    for last, event in enumerate(successes):
+        countries[event.country] += 1
+        while event.timestamp_utc - successes[first].timestamp_utc >= window:
+            _drop_from_counter(countries, successes[first].country)
+            first += 1
+        if len(countries) >= 2:
+            row = SimpleNamespace(window_start=event.timestamp_utc)
+            _record_match(incidents, first, last, row, len(countries))
+
+    alerts: list[SecurityAlert] = []
+    for incident in incidents:
+        involved = successes[incident.first : incident.last + 1]
+        account = str(involved[0].account)
+        visited = list(dict.fromkeys(str(e.country) for e in involved))
+        alerts.append(
+            SecurityAlert(
+                account=account,
+                detection_time=incident.detected_at,
+                rule_name="Impossible Travel",
+                severity="HIGH",
+                status="Needs Review",
+                evidence={
+                    "countries": visited,
+                    "source_ips": list(dict.fromkeys(str(e.source_ip) for e in involved))[:20],
+                    "window_minutes": cfg.travel_window_minutes,
+                },
+                explanation=(
+                    f"Account '{account}' logged in successfully from {', '.join(visited)} "
+                    f"less than {cfg.travel_window_minutes} minutes apart."
+                ),
+                recommended_action=(
+                    "Verify travel or corporate VPN usage with the user; if unconfirmed, "
+                    "suspend sessions and reset credentials."
+                ),
+                event_ids=tuple(str(e.event_id) for e in involved),
+            )
+        )
     return alerts
 
 
@@ -370,19 +392,24 @@ def detect_alerts(
     failures_by_ip: dict[str, list[Any]] = {}
     ids_by_window: dict[tuple[str, pd.Timestamp], list[str]] = {}
     windows = work["timestamp_utc"].dt.floor(f"{WINDOW_MINUTES}min")
-    for event, window_start in zip(work.itertuples(index=False), windows):
+    off_hours = off_hours_mask(work["timestamp_utc"], work["country"])
+    for event, window_start, is_off_hours in zip(work.itertuples(index=False), windows, off_hours):
         by_account.setdefault(event.account, []).append(event)
         if event.outcome == "FAILED":
             failures_by_ip.setdefault(event.source_ip, []).append(event)
-        ids_by_window.setdefault((str(event.account), window_start), []).append(str(event.event_id))
+        if is_off_hours:
+            key = (str(event.account), window_start)
+            ids_by_window.setdefault(key, []).append(str(event.event_id))
 
     alerts: list[SecurityAlert] = []
     for account_events in by_account.values():
         alerts.extend(_detect_account_incidents(account_events, cfg, window))
+        successes = [e for e in account_events if e.outcome == "SUCCESS"]
+        alerts.extend(_detect_impossible_travel(successes, cfg))
     for ip_failures in failures_by_ip.values():
         alerts.extend(_detect_password_spraying(ip_failures, cfg, window))
 
-    # Off-hours starts and ends on the hour, so fixed windows are exact for this rule.
+    # Off-hours logins need no burst detection, so fixed windows only group them.
     for alert in apply_rules(extract_features(work, window_minutes=WINDOW_MINUTES), cfg):
         if alert.rule_name == "Unusual Login Hours":
             ids = ids_by_window[(alert.account, alert.detection_time)]

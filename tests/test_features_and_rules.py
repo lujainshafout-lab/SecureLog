@@ -89,13 +89,13 @@ def test_ten_minute_window_boundary() -> None:
 
 
 def test_off_hours_boundaries() -> None:
-    """Verify 06:59:59 and 19:00:00 are off-hours while 07:00:00 and 18:59:59 are normal."""
+    """Working hours are 07:00-19:00 local time (SA is UTC+3)."""
     events = _make_events(
         [
-            ("2026-01-05T06:59:59Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
-            ("2026-01-05T07:00:00Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
-            ("2026-01-05T18:59:59Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
-            ("2026-01-05T19:00:00Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
+            ("2026-01-05T03:59:59Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
+            ("2026-01-05T04:00:00Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
+            ("2026-01-05T15:59:59Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
+            ("2026-01-05T16:00:00Z", "user_004", "192.0.2.40", "SA", "SUCCESS"),
         ]
     )
 
@@ -104,14 +104,14 @@ def test_off_hours_boundaries() -> None:
         zip(features["window_start"].dt.hour, features["off_hours_activity"])
     )
 
-    assert off_hours_by_hour[6] == 1
-    assert off_hours_by_hour[7] == 0
-    assert off_hours_by_hour[18] == 0
-    assert off_hours_by_hour[19] == 1
+    assert off_hours_by_hour[3] == 1
+    assert off_hours_by_hour[4] == 0
+    assert off_hours_by_hour[15] == 0
+    assert off_hours_by_hour[16] == 1
 
 
-def test_all_five_rules_and_needs_review_semantics() -> None:
-    """All 5 rules emit complete alerts, using Needs Review for ambiguous signals."""
+def test_all_window_rules_and_needs_review_semantics() -> None:
+    """All fixed-window rules emit complete alerts, using Needs Review for ambiguous signals."""
     events = _make_events(
         [
             # Window 1: 10 failures + 1 success + 3 IPs + 2 countries + off-hours (22:00)
@@ -136,7 +136,6 @@ def test_all_five_rules_and_needs_review_semantics() -> None:
         "Brute Force",
         "Successful Login After Failures",
         "Multiple Source IPs",
-        "Multiple Countries",
         "Unusual Login Hours",
     }
 
@@ -150,7 +149,6 @@ def test_all_five_rules_and_needs_review_semantics() -> None:
         assert alert.recommended_action
 
     assert by_rule["Multiple Source IPs"].status == "Needs Review"
-    assert by_rule["Multiple Countries"].status == "Needs Review"
     assert by_rule["Unusual Login Hours"].status == "Needs Review"
     assert by_rule["Brute Force"].status == "Confirmed Threat"
     assert by_rule["Successful Login After Failures"].status == "Confirmed Threat"
