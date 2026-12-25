@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SecureLog AI — Security Report</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --strong: #f8fafc;
+      --muted: #a3b1c6;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --low: #7cb4fb;
+      --medium: #fbbf24;
+      --high: #fb923c;
+      --critical: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px;
+      background: var(--bg);
+      color: var(--text);
+      font: 1rem/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow-wrap: anywhere;
+    }
+    .container { max-width: 860px; margin: 0 auto; }
+    p { margin: 0; }
+    h1 { margin: 6px 0 8px; font-size: 1.9rem; line-height: 1.25; color: var(--strong); }
+    h1.urgent { color: var(--critical); }
+    h1.clear { color: var(--ok); }
+    h2 { margin: 36px 0 12px; font-size: 1.2rem; color: var(--strong); }
+    h3 { margin: 0; font-size: 1.05rem; color: var(--strong); }
+    .meta { color: var(--muted); font-size: 0.9rem; }
+    .notice {
+      margin-top: 14px;
+      padding: 10px 14px;
+      border: 1px solid var(--medium);
+      border-radius: 8px;
+    }
+    .alert, details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 12px;
+    }
+    .alert { padding: 16px 18px; }
+    .alert-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; }
+    .alert-head .meta { margin-left: auto; }
+    .action { margin: 8px 0; color: var(--strong); }
+    .badge {
+      padding: 1px 8px;
+      border: 1px solid currentColor;
+      border-radius: 4px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .sev-CRITICAL { color: var(--critical); }
+    .sev-HIGH { color: var(--high); }
+    .sev-MEDIUM { color: var(--medium); }
+    .sev-LOW { color: var(--low); }
+    summary { padding: 14px 18px; cursor: pointer; color: var(--strong); font-weight: 600; }
+    summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+    .body { padding: 0 18px 16px; }
+    .body > * + * { margin-top: 12px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 8px 14px 8px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: normal; }
+    th { color: var(--muted); font-weight: 600; }
+    td.text { overflow-wrap: anywhere; min-width: 7rem; }
+    tr:last-child td { border-bottom: none; }
+    img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+    footer { margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <p class="meta">SecureLog AI · {{ generated_at }} UTC</p>
+      {% if urgent_total %}
+      <h1 class="urgent">{{ urgent_total }} alert{{ "" if urgent_total == 1 else "s" }} need{{ "s" if urgent_total == 1 else "" }} attention now</h1>
+      {% else %}
+      <h1 class="clear">No urgent alerts</h1>
+      {% endif %}
+      <p>{{ stats.total_events }} login events checked: {{ stats.normal_events }} normal, {{ stats.suspicious_events }} flagged by a rule.</p>
+      {% if stats.skipped_lines %}
+      <p class="notice">{{ stats.skipped_lines }} line{{ "" if stats.skipped_lines == 1 else "s" }} could not be read and {{ "was" if stats.skipped_lines == 1 else "were" }} not checked. See “Unreadable lines” below.</p>
+      {% endif %}
+    </header>
+
+    {% if urgent_alerts %}
+    <h2>Act on these first</h2>
+    {% for alert in urgent_alerts %}
+    <article class="alert">
+      <div class="alert-head">
+        <span class="badge sev-{{ alert.severity }}">{{ alert.severity }}</span>
+        <h3>{{ alert.rule_name }} · {{ alert.account }}</h3>
+        <span class="meta">{{ alert.detection_time }}</span>
+      </div>
+      <p>{{ alert.explanation }}</p>
+      <p class="action"><strong>What to do:</strong> {{ alert.recommended_action }}</p>
+      <p class="meta">{{ alert.status }} · {{ alert.evidence_text }}</p>
+    </article>
+    {% endfor %}
+    {% if urgent_total > urgent_alerts|length %}
+    <p class="notice">Showing {{ urgent_alerts|length }} of {{ urgent_total }}, most severe first. The full list is in {{ alerts_csv }}.</p>
+    {% endif %}
+    {% endif %}
+
+    <h2>Review when you have time</h2>
+    <details>
+      <summary>Lower-priority alerts ({{ minor_total }})</summary>
+      <div class="body">
+        {% if minor_groups %}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Account</th><th>Reason</th><th>Severity</th><th>Times</th><th>Last seen (UTC)</th></tr></thead>
+          <tbody>
+            {% for row in minor_groups %}
+            <tr>
+              <td class="text">{{ row.account }}</td>
+              <td>{{ row.rule_name }}</td>
+              <td><span class="badge sev-{{ row.severity }}">{{ row.severity }}</span></td>
+              <td>{{ row.count }}</td>
+              <td>{{ row.last_seen }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table></div>
+        {% if minor_groups_total > minor_groups|length %}
+        <p class="meta">Showing {{ minor_groups|length }} of {{ minor_groups_total }} rows. The full list is in {{ alerts_csv }}.</p>
+        {% endif %}
+        {% else %}
+        <p class="meta">None.</p>
+        {% endif %}
+      </div>
+    </details>
+
+    <details>
+      <summary>Unusual activity found by the model ({{ anomalies_total if model_ran else "not run" }})</summary>
+      <div class="body">
+        {% if not model_ran %}
+        <p>The model file was missing, so only the rules were used.</p>
+        {% elif anomaly_groups %}
+        <p class="meta">Rare patterns that no rule matched. Rare does not mean malicious; a single mistyped password can appear here.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Account</th><th>Times</th><th>Failed logins</th><th>Last seen (UTC)</th></tr></thead>
+          <tbody>
+            {% for row in anomaly_groups %}
+            <tr>
+              <td class="text">{{ row.account }}</td>
+              <td>{{ row.count }}</td>
+              <td>{{ row.failures }}</td>
+              <td>{{ row.last_seen }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table></div>
+        {% if anomaly_groups_total > anomaly_groups|length %}
+        <p class="meta">Showing the {{ anomaly_groups|length }} most unusual of {{ anomaly_groups_total }} accounts.</p>
+        {% endif %}
+        {% else %}
+        <p class="meta">None beyond what the rules already found.</p>
+        {% endif %}
+      </div>
+    </details>
+
+    <h2>Details</h2>
+    {% if charts.severity_chart or charts.timeline_chart %}
+    <details>
+      <summary>Charts</summary>
+      <div class="body">
+        {% if charts.severity_chart %}<img src="{{ charts.severity_chart }}" alt="Number of alerts by severity">{% endif %}
+        {% if charts.timeline_chart %}<img src="{{ charts.timeline_chart }}" alt="Number of alerts per day">{% endif %}
+      </div>
+    </details>
+    {% endif %}
+
+    {% if parsing_errors %}
+    <details>
+      <summary>Unreadable lines ({{ stats.skipped_lines }})</summary>
+      <div class="body">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Line</th><th>Field</th><th>Value</th><th>Problem</th></tr></thead>
+          <tbody>
+            {% for err in parsing_errors %}
+            <tr>
+              <td>{{ err.line_number }}</td>
+              <td>{{ err.field }}</td>
+              <td class="text">{{ err.value }}</td>
+              <td class="text">{{ err.message }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table></div>
+        {% if parsing_errors_total > parsing_errors|length %}
+        <p class="meta">Showing the first {{ parsing_errors|length }} of {{ parsing_errors_total }} problems.</p>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+
+    {% if evaluation_rows %}
+    <details>
+      <summary>Detection accuracy on labelled test data</summary>
+      <div class="body">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Detector</th><th>Caught</th><th>Missed</th><th>False alarms</th><th>Precision</th><th>Recall</th><th>F1-Score</th></tr></thead>
+          <tbody>
+            {% for row in evaluation_rows %}
+            <tr>
+              <td>{{ row["Detector"] }}</td>
+              <td>{{ row["True Positives"] }}</td>
+              <td>{{ row["False Negatives"] }}</td>
+              <td>{{ row["False Positives"] }}</td>
+              <td>{{ row["Precision"] }}</td>
+              <td>{{ row["Recall"] }}</td>
+              <td>{{ row["F1-Score"] }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table></div>
+      </div>
+    </details>
+    {% endif %}
+
+    <footer class="meta">Generated on this computer. No log data was sent anywhere.</footer>
+  </main>
+</body>
+</html>
